@@ -50,6 +50,7 @@ const { effectiveScopes, isAuthorizationEnabled, isRoleMode } = require('./autho
 const { CustomError, NotFoundError } = require('../utils/errors/customErrors');
 const userOrganizationMappingDao = require('../dao/userOrganizationMappingDao');
 const sharedKeyAuth = require('./sharedKeyAuth');
+const controlPlaneKeyAuth = require('./controlPlaneKeyAuth');
 
 // In-process cache so an already-known (sub, org) pair doesn't re-hit the DB on
 // every request from the same session — resolveUserUuid runs on every
@@ -393,9 +394,25 @@ async function authResolver(req, res, next) {
         const sharedKeyResult = sharedKeyAuth.tryAuthenticate(req);
         if (sharedKeyResult.matched) {
             if (!sharedKeyResult.auth) {
-                const err = new Error('Authentication required');
-                err.status = 401;
-                return next(err);
+                // Not the instance key: maybe a control plane key an organization admin made.
+                // Its row alone decides the organization; the organization header is not read.
+                let cpKey;
+                try {
+                    cpKey = await controlPlaneKeyAuth.authenticate(req);
+                } catch (e) {
+                    logger.error('Control plane key lookup failed', { error: e.message });
+                    const err = new Error('Internal Server Error');
+                    err.status = 500;
+                    return next(err);
+                }
+                if (!cpKey) {
+                    const err = new Error('Authentication required');
+                    err.status = 401;
+                    return next(err);
+                }
+                req.orgId = cpKey.orgId;
+                req.auth = cpKey.auth;
+                return next();
             }
             // Service-to-service call against this instance; org is this instance's own.
             const orgErr = await resolvePortalOrg(req);

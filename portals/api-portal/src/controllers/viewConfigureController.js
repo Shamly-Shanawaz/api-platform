@@ -26,6 +26,7 @@ const orgContext = require('../utils/orgContext');
 const labelDao = require('../dao/labelDao');
 const subscriptionPlanDao = require('../dao/subscriptionPlanDao');
 const whDao = require('../dao/webhookSubscriberDao');
+const controlPlaneKeyDao = require('../dao/controlPlaneKeyDao');
 const meterDao = require('../dao/meterDao');
 const billingConfigurationService = require('../services/billing/billingConfigurationService');
 const { FILTER_PRESETS, filterFieldsLabel, meterTypeLabel } = require('../utils/meterLabels');
@@ -34,6 +35,7 @@ const { pricingSummary } = require('../utils/pricingLabels');
 const { CURRENCIES } = require('../utils/currencies');
 const PlanPricingDTO = require('../dto/planPricingDto');
 const { WebhookSubscriberDTO } = require('../dto/webhookSubscriberDto');
+const { ControlPlaneKeyDTO } = require('../dto/controlPlaneKeyDto');
 const kmDao = require('../dao/keyManagerDao');
 const kmRegistry = require('../services/keyManagerRegistry');
 const kmConfigDao = require('../dao/keyManagerConfigurationDao');
@@ -263,6 +265,15 @@ const loadSettingsPage = async (req, res) => {
         // flat list of 12 checkboxes. Derived from VALID_EVENT_TYPES, so a new event type
         // shows up without editing the template.
         templateContent.webhookEventGroups = groupWebhookEventTypes(VALID_EVENT_TYPES);
+
+        // Control plane keys: shown by name, last four characters and last use; never the key.
+        let controlPlaneKeys = [];
+        try {
+            controlPlaneKeys = (await controlPlaneKeyDao.list(orgId)).map((r) => new ControlPlaneKeyDTO(r));
+        } catch (err) {
+            logger.warn('Failed to load control plane keys for settings page', { error: err.message });
+        }
+        templateContent.controlPlaneKeys = controlPlaneKeys;
 
         // Both sources, through the one resolver — the same list GET /key-managers
         // returns. Reading kmDao directly here would show only the stored rows, so a

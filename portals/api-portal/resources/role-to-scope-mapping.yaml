@@ -103,6 +103,7 @@ roles:
       - dp:view:manage
       - dp:label:manage
       - dp:webhook_subscriber:manage
+      - dp:control_plane_key:manage
       - dp:event:read
 
   # API consumer — owns their own applications, subscriptions and keys, and browses

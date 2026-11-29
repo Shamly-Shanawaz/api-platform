@@ -124,3 +124,7 @@ request them at login.
 |`dp:webhook_subscriber:update`|Update webhook subscriber configurations.|
 |`dp:webhook_subscriber:delete`|Delete webhook subscriber configurations.|
 |`dp:webhook_subscriber:manage`|Manage webhook subscriber configurations (including creating, updating, and deleting).|
+|`dp:control_plane_key:read`|List control plane keys.|
+|`dp:control_plane_key:create`|Create control plane keys.|
+|`dp:control_plane_key:delete`|Delete control plane keys.|
+|`dp:control_plane_key:manage`|Manage control plane keys (including creating and deleting).|

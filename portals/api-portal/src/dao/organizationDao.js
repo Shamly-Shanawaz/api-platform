@@ -330,6 +330,7 @@ const deleteOrgDependents = async (orgUuid, t) => {
     await exec.execute('DELETE FROM labels WHERE org_uuid = ?', [orgUuid]);
     await exec.execute('DELETE FROM tags WHERE org_uuid = ?', [orgUuid]);
     await exec.execute('DELETE FROM webhook_subscribers WHERE org_uuid = ?', [orgUuid]);
+    await exec.execute('DELETE FROM control_plane_keys WHERE org_uuid = ?', [orgUuid]);
 };
 
 // NOTE: Removes current portal and all its dependents. In a multi-portal scenario

@@ -209,6 +209,12 @@ SCOPES=(
   "dp:webhook_subscriber:delete"
   "dp:webhook_subscriber:manage"
 
+  # control plane keys
+  "dp:control_plane_key:create"
+  "dp:control_plane_key:read"
+  "dp:control_plane_key:delete"
+  "dp:control_plane_key:manage"
+
   # webhook events
   "dp:event:read"
 )

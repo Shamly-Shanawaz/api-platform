@@ -769,6 +769,27 @@ CREATE TABLE IF NOT EXISTS webhook_subscribers (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_webhook_subscriber_org_handle ON webhook_subscribers(org_uuid, handle, portal_id);
 
+-- Control plane keys: shared keys an organization's admin creates for the control planes that
+-- publish into it (an AI Control Plane, a Platform API). A control plane sends the raw key as
+-- `Authorization: SharedKey <key>`; the key's row decides the organization the call acts in.
+-- Only the SHA-256 hex of the key is kept (key_hash); key_hint is its last 4 characters, for display.
+-- Deleting a row revokes the key.
+CREATE TABLE IF NOT EXISTS control_plane_keys (
+    uuid VARCHAR(40) NOT NULL,
+    org_uuid VARCHAR(40) NOT NULL,
+    portal_id VARCHAR(255) NOT NULL DEFAULT 'portal_id',
+    display_name VARCHAR(255) NOT NULL,
+    key_hash VARCHAR(64) NOT NULL,
+    key_hint VARCHAR(8) NOT NULL,
+    last_used_at TIMESTAMPTZ,
+    created_by VARCHAR(255) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (portal_id, uuid),
+    FOREIGN KEY (portal_id, org_uuid) REFERENCES organizations(portal_id, uuid) ON DELETE NO ACTION
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_control_plane_key_hash ON control_plane_keys(portal_id, key_hash);
+CREATE INDEX IF NOT EXISTS idx_control_plane_key_org ON control_plane_keys(portal_id, org_uuid);
+
 -- Meters (monetization): what a paid plan charges for.
 --   - type REQUEST_COUNT counts requests; type TOKENS adds up a number from each request's event,
 --     read at type_key (such as metadata.aiTokenUsage.promptTokens; null for REQUEST_COUNT).

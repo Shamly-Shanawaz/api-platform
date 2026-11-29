@@ -58,6 +58,7 @@ tags:
   - name: Webhook Events
   - name: Webhook Subscribers
   - name: Billing
+  - name: Control Plane Keys
 paths:
   /organizations:
     post:
@@ -3397,6 +3398,99 @@ paths:
         - OAuth2Security:
             - dp:oauth2_key:read
             - dp:oauth2_key:manage
+  /control-plane-keys:
+    post:
+      tags:
+        - Control Plane Keys
+      summary: Create a control plane key
+      description: >-
+        Creates a shared key for a control plane (an AI Control Plane or a Platform API) that publishes
+        into this organization. The control plane sends it as `Authorization: SharedKey <key>`, and every
+        such call acts in this organization: the key decides it, not a header or the body. The raw key is
+        in this response only; the portal keeps just its SHA-256 hash, so a lost key is replaced by
+        creating a new one and deleting the old one. A control plane key can only use the operations the
+        `platform-api-system` role grants (publishing APIs and MCP servers, their content, subscription
+        plans, meters and its own webhook subscriber); it cannot manage control plane keys.
+      operationId: createControlPlaneKey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ControlPlaneKeyRequest"
+            example:
+              displayName: AI Control Plane (production)
+      responses:
+        "201":
+          description: The key was created. `key` is the raw key, returned only here.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ControlPlaneKeyCreatedResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+      security:
+        - OAuth2Security:
+            - dp:control_plane_key:create
+            - dp:control_plane_key:manage
+    get:
+      tags:
+        - Control Plane Keys
+      summary: List control plane keys
+      description: Returns the organization's control plane keys. Raw keys are never included.
+      operationId: getControlPlaneKeys
+      parameters:
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+      responses:
+        "200":
+          description: The organization's control plane keys.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  list:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ControlPlaneKeyResponse"
+                  count:
+                    type: integer
+                    description: Number of items returned in this page.
+                    example: 1
+                  pagination:
+                    $ref: "#/components/schemas/Pagination"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+      security:
+        - OAuth2Security:
+            - dp:control_plane_key:read
+            - dp:control_plane_key:manage
+  /control-plane-keys/{controlPlaneKeyId}:
+    parameters:
+      - $ref: "#/components/parameters/controlPlaneKeyId"
+    delete:
+      tags:
+        - Control Plane Keys
+      summary: Delete a control plane key
+      description: >-
+        Deletes (revokes) a control plane key. Calls made with it are refused from then on.
+      operationId: deleteControlPlaneKey
+      responses:
+        "204":
+          description: The key was deleted.
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+      security:
+        - OAuth2Security:
+            - dp:control_plane_key:delete
+            - dp:control_plane_key:manage
   /webhook-subscribers:
     post:
       tags:
@@ -3735,6 +3829,10 @@ components:
             dp:webhook_subscriber:update: Update webhook subscriber configurations.
             dp:webhook_subscriber:delete: Delete webhook subscriber configurations.
             dp:webhook_subscriber:manage: Manage webhook subscriber configurations (including creating, updating, and deleting).
+            dp:control_plane_key:read: List control plane keys.
+            dp:control_plane_key:create: Create control plane keys.
+            dp:control_plane_key:delete: Delete control plane keys.
+            dp:control_plane_key:manage: Manage control plane keys (including creating and deleting).
             dp:billing_configuration:read: Read the billing configuration.
             dp:billing_configuration:create: Set up the billing configuration.
             dp:billing_configuration:delete: Remove the billing configuration.
@@ -3830,6 +3928,14 @@ components:
         type: string
         example: Asgardeo
       description: The key manager's handle (its `id` in request/response payloads), not the internal database uuid.
+    controlPlaneKeyId:
+      name: controlPlaneKeyId
+      in: path
+      required: true
+      schema:
+        type: string
+        example: 0b7a5c1e-3f2d-4c8b-9a61-2d4e8f1a7c33
+      description: The control plane key's `id`.
     subscriberId:
       name: subscriberId
       in: path
@@ -7807,6 +7913,56 @@ components:
           type: string
           format: date-time
           readOnly: true
+    ControlPlaneKeyRequest:
+      type: object
+      required:
+        - displayName
+      properties:
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: A name that says which control plane uses the key.
+          example: AI Control Plane (production)
+    ControlPlaneKeyResponse:
+      type: object
+      description: A control plane key. The raw key is never included.
+      properties:
+        id:
+          type: string
+          example: 0b7a5c1e-3f2d-4c8b-9a61-2d4e8f1a7c33
+        orgId:
+          type: string
+          example: org-12345
+        displayName:
+          type: string
+          example: AI Control Plane (production)
+        keyHint:
+          type: string
+          description: The key's last four characters, to tell keys apart.
+          example: 9f3a
+        lastUsedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When a control plane last called the portal with the key (refreshed at most every five minutes); null if never.
+        createdBy:
+          type: string
+          description: Who created the key, or `deleted_user` if that user no longer exists.
+        createdAt:
+          type: string
+          format: date-time
+    ControlPlaneKeyCreatedResponse:
+      allOf:
+        - $ref: "#/components/schemas/ControlPlaneKeyResponse"
+        - type: object
+          required:
+            - key
+          properties:
+            key:
+              type: string
+              description: The raw key (64 hexadecimal characters). Shown once; the portal cannot show it again.
+              example: ae99168811f41b62a3c6c64f08523f40ab7094155f06c2854839be483bca9f3a
     WebhookSubscriberResponseSchema:
       type: object
       description: Webhook subscriber configuration. The secret is never included.
