@@ -41,10 +41,12 @@ An organization can have up to 50 control plane keys.
 
 ## What a control plane key can do
 
-The same as the instance key: the operations the `platform-api-system` role grants in
-`role-to-scope-mapping.yaml`. That is publishing APIs and MCP servers and their content, subscription
-plans and meters, and registering its own webhook subscriber. It can't create or delete control plane
-keys, or do anything else an admin does.
+The operations the `control-plane-system` role grants in `role-to-scope-mapping.yaml`: what the
+instance key can do (its `platform-api-system` role), plus agents. That is publishing APIs, MCP servers
+and agents and their content, subscription plans and meters, and registering its own webhook
+subscriber. Agents need `agents` in `[api_portal.artifacts] enabled_types`. A key can't create or
+delete control plane keys, or do anything else an admin does. The instance key does not get the agent
+scopes.
 
 Changes a control plane makes with its key are not sent back to it as `subscription_plan.*` or
 `meter.*` webhook events, the same as for the instance key.

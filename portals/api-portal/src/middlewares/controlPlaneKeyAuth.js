@@ -24,14 +24,18 @@
  * admins created. The key's row is the only thing that decides the organization: no
  * header or body can move the call to another one.
  *
- * The principal is the same service identity as the instance key (the
- * platform-api-system role, same mode), so the per-operation scope check, CSRF
- * exemption and echo suppression treat both alike.
+ * The principal is a shared-key service identity like the instance key (same mode,
+ * so the per-operation scope check, CSRF exemption and echo suppression treat both
+ * alike), with a role of its own, control-plane-system: the instance key's scopes plus
+ * agents, which an AI Control Plane publishes.
  */
 
 const sharedKeyAuth = require('./sharedKeyAuth');
 const controlPlaneKeyDao = require('../dao/controlPlaneKeyDao');
 const logger = require('../config/logger');
+
+// Grant is defined in role-to-scope-mapping.yaml.
+const CONTROL_PLANE_KEY_ROLE = 'control-plane-system';
 
 /**
  * Looks the request's SharedKey up among the control plane keys.
@@ -49,10 +53,10 @@ async function authenticate(req) {
         logger.warn('Could not record control plane key use', { keyId: key.uuid, error: err.message });
     });
 
-    const auth = sharedKeyAuth.synthesiseSharedKeyPrincipal();
+    const auth = sharedKeyAuth.synthesiseSharedKeyPrincipal(CONTROL_PLANE_KEY_ROLE);
     auth.controlPlaneKeyId = key.uuid;
     auth.rawSub = `control-plane-key:${key.uuid}`;
     return { orgId: key.org_uuid, auth };
 }
 
-module.exports = { authenticate };
+module.exports = { authenticate, CONTROL_PLANE_KEY_ROLE };

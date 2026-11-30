@@ -186,7 +186,7 @@ test('the shipped role-to-scope-mapping.yaml validates against the shipped OpenA
     // platform-api's own grant table.
     assert.deepEqual(
         [...map.keys()],
-        ['dp_admin', 'dp_subscriber', 'ap_admin', 'ap_subscriber', 'platform-api-system'],
+        ['dp_admin', 'dp_subscriber', 'ap_admin', 'ap_subscriber', 'platform-api-system', 'control-plane-system'],
     );
 });
 
@@ -217,9 +217,30 @@ test('the shipped platform-api-system role grants exactly the seven publish + se
     ]);
 });
 
+test('the shipped control-plane-system role is platform-api-system plus agents', () => {
+    // Control plane keys publish as an AI Control Plane, which lists agents as well. Pinned
+    // like platform-api-system, and as a superset of it: widening this role must not widen
+    // the instance key, and narrowing it must not drop anything the instance key can do.
+    const map = roleScopeMap.loadRoleScopeMap(SHIPPED_MAPPING_PATH, SPEC_PATH);
+    assert.deepEqual(map.get('control-plane-system'), [
+        'dp:api:manage',
+        'dp:api_content:manage',
+        'dp:mcp_server:manage',
+        'dp:mcp_server_content:manage',
+        'dp:agent:manage',
+        'dp:agent_content:manage',
+        'dp:subscription_plan:manage',
+        'dp:webhook_subscriber:manage',
+        'dp:meter:manage',
+    ]);
+    const extra = map.get('control-plane-system').filter((s) => !map.get('platform-api-system').includes(s));
+    assert.deepEqual(extra, ['dp:agent:manage', 'dp:agent_content:manage']);
+});
+
 test('the shipped roles grant the agent scopes the way they grant the MCP server ones', () => {
     // Agents are managed by portal administrators and browsed by subscribers. The
-    // platform-api-system role doesn't publish agents yet (pinned above), so it holds none.
+    // platform-api-system role (Platform API) doesn't publish agents (pinned above), so it holds none;
+    // control-plane-system does.
     const map = roleScopeMap.loadRoleScopeMap(SHIPPED_MAPPING_PATH, SPEC_PATH);
     assert.ok(map.get('dp_admin').includes('dp:agent:manage'));
     assert.ok(map.get('dp_admin').includes('dp:agent_content:manage'));

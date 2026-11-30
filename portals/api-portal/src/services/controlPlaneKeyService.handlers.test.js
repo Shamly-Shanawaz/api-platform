@@ -143,6 +143,7 @@ async function allowed(req, scopes) {
     const authA = await resolve('SharedKey ' + rawA);
     out.authA = { status: authA.status, orgId: authA.orgId, mode: authA.mode, keyId: authA.keyId };
     out.authAPublish = await allowed(authA.req, ['dp:mcp_server:manage']);
+    out.authAAgents = await allowed(authA.req, ['dp:agent:manage']);
     out.authAManageKeys = await allowed(authA.req, ['dp:control_plane_key:create', 'dp:control_plane_key:manage']);
 
     const authB = await resolve('SharedKey ' + out.createdB.body.key);
@@ -158,6 +159,7 @@ async function allowed(req, scopes) {
     // The instance key in config.toml still works, in the configured organization.
     const authInstance = await resolve('SharedKey ${INSTANCE_RAW}');
     out.authInstance = { status: authInstance.status, mode: authInstance.mode, keyId: authInstance.keyId };
+    out.authInstanceAgents = await allowed(authInstance.req, ['dp:agent:manage']);
 
     // last_used_at is written by the first use (in the background) and not rewritten right after.
     await new Promise((r) => setTimeout(r, 200));
@@ -294,6 +296,12 @@ test('the organization header does not move a control plane key to another organ
 test('a control plane key may publish but not manage control plane keys', () => {
     assert.equal(results().authAPublish, true);
     assert.equal(results().authAManageKeys, 403);
+});
+
+test('a control plane key may publish agents; the instance key may not', () => {
+    // control-plane-system adds the agent scopes to what platform-api-system grants.
+    assert.equal(results().authAAgents, true);
+    assert.equal(results().authInstanceAgents, 403);
 });
 
 test('an unknown key is refused with 401', () => {

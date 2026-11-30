@@ -80,17 +80,17 @@ function verifyHash(rawToken, configuredHashHex) {
 /**
  * Returns the fixed req.auth for a verified shared-key call.
  * preauthorized=false so the per-operation scope check still runs, limiting the mechanism
- * to the dp:*:manage scopes the platform-api-system role grants (see
- * role-to-scope-mapping.yaml).
+ * to the dp:*:manage scopes the role grants (see role-to-scope-mapping.yaml): the
+ * instance key's platform-api-system by default; control plane keys pass their own.
  */
-function synthesiseSharedKeyPrincipal() {
-    const scopes = roleScopeMap.expandRoles([SHARED_KEY_ROLE]);
+function synthesiseSharedKeyPrincipal(role = SHARED_KEY_ROLE) {
+    const scopes = roleScopeMap.expandRoles([role]);
     return {
         mode: SHARED_KEY_AUTH_MODE,
         preauthorized: false,
         scopes,
         userId: null,
-        rawSub: SHARED_KEY_ROLE,
+        rawSub: role,
     };
 }
 
