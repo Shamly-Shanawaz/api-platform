@@ -119,7 +119,7 @@ func TestMCPSubscription_PlanMustBeOffered(t *testing.T) {
 	code, body := postSubscription(t, server, "application/json",
 		[]byte(`{"apiId":"docs-mcp","subscriptionToken":"mcp-token-s","subscriptionPlanId":"plan-silver"}`))
 	require.Equal(t, http.StatusBadRequest, code)
-	assert.Contains(t, errorMessage(t, body), `"Silver" is not enabled for this API or MCP proxy`)
+	assert.Contains(t, errorMessage(t, body), `"Silver" is not enabled for this API, MCP proxy or Agent`)
 
 	code, _ = createSubscriptionViaHandler(t, server, api.SubscriptionCreateRequest{
 		ApiId: "docs-mcp", SubscriptionToken: "mcp-token-g", SubscriptionPlanId: ptr("plan-gold"), ExternalRefId: ptr("mcp-sub-g"),
@@ -144,11 +144,11 @@ func TestSubscription_RefusesOtherKinds(t *testing.T) {
 	code, body := postSubscription(t, server, "application/json",
 		[]byte(`{"apiId":"0000-llm-provider-0000-000000000000","subscriptionToken":"llm-token"}`))
 	require.Equal(t, http.StatusBadRequest, code)
-	assert.Contains(t, errorMessage(t, body), "is not a REST API or MCP proxy")
+	assert.Contains(t, errorMessage(t, body), "is not a REST API, MCP proxy or Agent")
 
 	code, body = postSubscription(t, server, "application/json", []byte(`{"apiId":"no-such-proxy","subscriptionToken":"x-token"}`))
 	require.Equal(t, http.StatusNotFound, code)
-	assert.Contains(t, errorMessage(t, body), "REST API or MCP proxy with identifier 'no-such-proxy' not found")
+	assert.Contains(t, errorMessage(t, body), "REST API, MCP proxy or Agent with identifier 'no-such-proxy' not found")
 }
 
 // A handle shared by a REST API and an MCP proxy can't say which is meant: it is refused, and the ID
@@ -164,5 +164,66 @@ func TestSubscription_RefusesAmbiguousHandle(t *testing.T) {
 	assert.Contains(t, errorMessage(t, body), "is the handle of both a REST API and an MCP proxy")
 
 	code, body = postSubscription(t, server, "application/json", []byte(`{"apiId":"`+mcpProxyUUID+`","subscriptionToken":"by-id-token"}`))
+	require.Equal(t, http.StatusCreated, code, string(body))
+}
+
+const agentUUID = "0000-agent-0000-0000-000000000000"
+
+// seedAgent stores an Agent as the database returns it, with the same configuration in both fields.
+func seedAgent(t *testing.T, server *APIServer, uuid, handle string, plans *[]string) {
+	t.Helper()
+	upstream := "https://weather.internal/a2a"
+	agent := api.AgentConfiguration{
+		ApiVersion: api.AgentConfigurationApiVersionGatewayApiPlatformWso2Comv1,
+		Kind:       api.AgentConfigurationKindAgent,
+		Metadata:   api.Metadata{Name: handle},
+		Spec: api.AgentConfigData{
+			DisplayName: "Weather Agent", Version: "v1.0", SubscriptionPlans: plans,
+			Upstream: api.AgentConfigData_Upstream{Url: &upstream},
+			A2a:      api.A2AConfig{ProtocolVersion: "1.0"},
+		},
+	}
+	require.NoError(t, server.db.SaveConfig(&models.StoredConfig{
+		UUID: uuid, Kind: models.KindAgent, Handle: handle, DisplayName: "Weather Agent", Version: "v1.0",
+		Configuration: agent, SourceConfiguration: agent, DesiredState: models.StateDeployed,
+	}))
+}
+
+// An Agent takes subscriptions by handle or ID, and accepts only the plans it offers.
+func TestAgentSubscription_PlanMustBeOffered(t *testing.T) {
+	server := createTestAPIServer()
+	attachTestEventHub(server, &mockEventHub{}, "test-gateway")
+	seedAgent(t, server, agentUUID, "weather-agent", &[]string{"Gold"})
+	seedNamedSubscriptionPlan(t, server, "plan-gold", "Gold", models.SubscriptionPlanStatusActive)
+	seedNamedSubscriptionPlan(t, server, "plan-silver", "Silver", models.SubscriptionPlanStatusActive)
+
+	code, body := postSubscription(t, server, "application/json",
+		[]byte(`{"apiId":"weather-agent","subscriptionToken":"agent-token-s","subscriptionPlanId":"plan-silver"}`))
+	require.Equal(t, http.StatusBadRequest, code)
+	assert.Contains(t, errorMessage(t, body), `"Silver" is not enabled for this API, MCP proxy or Agent`)
+
+	code, created := createSubscriptionViaHandler(t, server, api.SubscriptionCreateRequest{
+		ApiId: "weather-agent", SubscriptionToken: "agent-token-g", SubscriptionPlanId: ptr("plan-gold"),
+	})
+	require.Equal(t, http.StatusCreated, code)
+	assert.Equal(t, agentUUID, *created.ApiId)
+
+	code, _ = createSubscriptionViaHandler(t, server, api.SubscriptionCreateRequest{
+		ApiId: agentUUID, SubscriptionToken: "agent-token-id", SubscriptionPlanId: ptr("plan-gold"),
+	})
+	assert.Equal(t, http.StatusCreated, code)
+}
+
+// A handle shared by an MCP proxy and an Agent can't say which is meant: it is refused, and the ID
+// still works.
+func TestSubscription_RefusesHandleSharedWithAgent(t *testing.T) {
+	server := newMCPSubscriptionTestServer(t, nil)
+	seedAgent(t, server, agentUUID, "docs-mcp", nil)
+
+	code, body := postSubscription(t, server, "application/json", []byte(`{"apiId":"docs-mcp","subscriptionToken":"shared-token"}`))
+	require.Equal(t, http.StatusBadRequest, code, string(body))
+	assert.Contains(t, errorMessage(t, body), "is the handle of both an MCP proxy and an Agent")
+
+	code, body = postSubscription(t, server, "application/json", []byte(`{"apiId":"`+agentUUID+`","subscriptionToken":"agent-by-id"}`))
 	require.Equal(t, http.StatusCreated, code, string(body))
 }

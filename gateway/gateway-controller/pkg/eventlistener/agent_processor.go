@@ -118,6 +118,9 @@ func (l *EventListener) handleAgentCreateOrUpdate(event eventhub.Event) {
 
 	l.updateSnapshot(entityID, event.EventID, "Failed to update xDS snapshot after Agent replica sync")
 	l.updatePoliciesForAPI(storedConfig, event.EventID)
+	// Subscriptions that reached this replica before the Agent did are keyed by its id; rebuilding
+	// the subscription snapshot now lets the policy engine accept their keys.
+	l.refreshSubscriptions(entityID, event.EventID)
 
 	l.logger.Info("Successfully processed Agent create/update event",
 		slog.String("agent_id", entityID),
@@ -205,6 +208,10 @@ func (l *EventListener) handleAgentDelete(event eventhub.Event) {
 	}
 
 	l.updateSnapshot(entityID, event.EventID, "Failed to update xDS snapshot after Agent deletion")
+
+	// subscriptions.api_id is not a foreign key, so a deleted Agent's subscriptions are removed here,
+	// as they are for REST APIs and MCP proxies.
+	l.deleteSubscriptionsOf(existingConfig, entityID, event.EventID)
 
 	if l.policyManager != nil && existingConfig != nil {
 		if err := l.policyManager.DeleteAPIConfig(existingConfig.Kind, existingConfig.Handle); err != nil {

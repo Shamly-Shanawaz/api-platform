@@ -54,3 +54,25 @@ scenarios:
       refs:
         - feature: suites/it/features/gateway/core/subscription_plan_upgrade.feature
           scenario: "A plan stored without conditions that lets requests past its limit reads as onExceed allow"
+  - id: GWPLAN-005
+    title: "An Agent behind subscription-validation answers 403 without a key; a subscription on its 3-a-minute plan opens it and the 4th request is throttled with 429, moving the subscription to a 100-a-minute plan lifts the limit, INACTIVE closes it, ACTIVE opens it again, and deleting the subscription closes it."
+    priority: P0
+    ui:
+      status: exempt
+      reason: The gateway management API is driven by a control plane; no portal action calls it directly.
+    it:
+      status: automated
+      refs:
+        - feature: suites/it/features/ai-workspace-gateway/agent/agent_subscriptions.feature
+          scenario: "A subscription key opens an Agent, its plan rate limits it, and plan change, revoke and delete apply in place"
+  - id: GWPLAN-006
+    title: "An Agent that lists its subscription plans refuses a subscription on another plan with 400, accepts one on a listed plan, and deleting the Agent removes its subscriptions."
+    priority: P1
+    ui:
+      status: exempt
+      reason: The gateway management API is driven by a control plane; no portal action calls it directly.
+    it:
+      status: automated
+      refs:
+        - feature: suites/it/features/ai-workspace-gateway/agent/agent_subscriptions.feature
+          scenario: "An Agent accepts only the plans it offers, and deleting it removes its subscriptions"
