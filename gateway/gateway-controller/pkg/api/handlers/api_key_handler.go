@@ -412,9 +412,16 @@ func (s *APIServer) ListAPIKeys(w http.ResponseWriter, r *http.Request, id strin
 	httputil.WriteJSON(w, http.StatusOK, result.Response)
 }
 
-// resolveAPIIDByHandle resolves an API identifier (deployment ID or handle) to the internal deployment ID.
-// It first attempts a direct ID lookup; if that fails, it falls back to handle-based resolution.
-// Returns (apiID, nil) on success; on failure writes the HTTP response and returns ("", err).
+// subscribableKindNames names the kinds that take subscriptions, in the order a handle is looked up,
+// for messages: "a REST API", "an MCP proxy", "an Agent".
+var subscribableKindNames = []struct{ kind, name string }{
+	{models.KindRestApi, "a REST API"},
+	{models.KindMcp, "an MCP proxy"},
+	{models.KindAgent, "an Agent"},
+}
+
+// resolveAPIIDByHandle resolves the ID or handle of a REST API, an MCP proxy or an Agent to its internal
+// deployment ID. Returns (apiID, nil) on success; on failure writes the HTTP response and returns ("", err).
 func (s *APIServer) resolveAPIIDByHandle(w http.ResponseWriter, r *http.Request, handle string, log *slog.Logger) (string, error) {
 	// First, try treating the input as a deployment ID.
 	cfgByID, err := s.db.GetConfig(handle)
@@ -430,46 +437,68 @@ func (s *APIServer) resolveAPIIDByHandle(w http.ResponseWriter, r *http.Request,
 			return "", fmt.Errorf("database error")
 		}
 	} else if cfgByID != nil {
-		if cfgByID.Kind != string(api.RestAPIKindRestApi) {
-			log.Warn("Configuration is not a REST API",
+		if !models.TakesSubscriptions(cfgByID.Kind) {
+			log.Warn("Configuration is not a REST API, MCP proxy or Agent",
 				slog.String("id", handle),
 				slog.String("kind", cfgByID.Kind))
 			httputil.WriteJSON(w, http.StatusBadRequest, api.ErrorResponse{
 				Status:  "error",
-				Message: fmt.Sprintf("Configuration with identifier '%s' is not a REST API", handle),
+				Message: fmt.Sprintf("Configuration with identifier '%s' is not a REST API, MCP proxy or Agent", handle),
 			})
 			return "", fmt.Errorf("invalid api kind")
 		}
 		return cfgByID.UUID, nil
 	}
 
-	// Fallback: resolve by handle (metadata.name)
-	cfg, err := s.db.GetConfigByKindAndHandle(models.KindRestApi, handle)
-	if err != nil {
-		if storage.IsNotFoundError(err) {
-			log.Warn("API configuration not found", slog.String("handle_or_id", handle))
-			httputil.WriteJSON(w, http.StatusNotFound, api.ErrorResponse{
+	// Fallback: resolve by handle (metadata.name). Artifacts of different kinds may share a handle;
+	// then the handle can't say which is meant, and the ID must be used.
+	var found []*models.StoredConfig
+	var foundNames []string
+	for _, k := range subscribableKindNames {
+		cfg, err := s.db.GetConfigByKindAndHandle(k.kind, handle)
+		if err != nil {
+			if storage.IsNotFoundError(err) {
+				continue
+			}
+			log.Error("Failed to look up API configuration by handle",
+				slog.String("handle", handle),
+				slog.String("kind", k.kind),
+				slog.Any("error", err))
+			httputil.WriteJSON(w, http.StatusInternalServerError, api.ErrorResponse{
 				Status:  "error",
-				Message: fmt.Sprintf("RestAPI with identifier '%s' not found", handle),
+				Message: "Failed to resolve API identifier",
 			})
-			return "", fmt.Errorf("api not found")
+			return "", fmt.Errorf("database error")
 		}
-		log.Error("Failed to look up API configuration by handle",
-			slog.String("handle", handle),
-			slog.Any("error", err))
-		httputil.WriteJSON(w, http.StatusInternalServerError, api.ErrorResponse{
-			Status:  "error",
-			Message: "Failed to resolve API identifier",
-		})
-		return "", fmt.Errorf("database error")
+		if cfg != nil {
+			found = append(found, cfg)
+			foundNames = append(foundNames, k.name)
+		}
 	}
-	if cfg == nil {
+	switch len(found) {
+	case 0:
 		log.Warn("API configuration not found", slog.String("handle_or_id", handle))
 		httputil.WriteJSON(w, http.StatusNotFound, api.ErrorResponse{
 			Status:  "error",
-			Message: fmt.Sprintf("RestAPI with identifier '%s' not found", handle),
+			Message: fmt.Sprintf("REST API, MCP proxy or Agent with identifier '%s' not found", handle),
 		})
 		return "", fmt.Errorf("api not found")
+	case 1:
+		return found[0].UUID, nil
 	}
-	return cfg.UUID, nil
+	log.Warn("Handle names artifacts of more than one kind", slog.String("handle", handle))
+	httputil.WriteJSON(w, http.StatusBadRequest, api.ErrorResponse{
+		Status:  "error",
+		Message: fmt.Sprintf("'%s' is the handle of %s; use its ID instead", handle, joinKindNames(foundNames)),
+	})
+	return "", fmt.Errorf("ambiguous handle")
+}
+
+// joinKindNames lists kind names for a message: "both a REST API and an MCP proxy", or
+// "a REST API, an MCP proxy and an Agent".
+func joinKindNames(names []string) string {
+	if len(names) == 2 {
+		return "both " + names[0] + " and " + names[1]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
