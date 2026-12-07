@@ -20,19 +20,33 @@
 const { applyAudit } = require('./dtoUtils');
 
 /**
- * A control plane key as the API returns it. The raw key is never part of it: it is
- * returned once, as `key`, by the create call only (see controlPlaneKeyService).
+ * One key of a control plane key group, as the API returns it. The raw key is never
+ * part of it: it is returned once, as `key`, by the call that made it.
  */
 class ControlPlaneKeyDTO {
-    constructor(row, audit) {
+    /** names: user uuid → display name (userIdpReferenceDao.resolveDisplayNames); optional. */
+    constructor(row, names) {
+        this.id = row.uuid;
+        this.keyHint = row.key_hint;
+        this.lastUsedAt = row.last_used_at || null;
+        this.createdAt = row.created_at;
+        if (names) this.createdBy = names.get(row.created_by);
+    }
+}
+
+/**
+ * A control plane key group: the named credential an organization's admin gives to one
+ * control plane, with its keys (one, or two during a rotation).
+ */
+class ControlPlaneKeyGroupDTO {
+    constructor(row, audit, names) {
         this.id = row.uuid;
         this.orgId = row.org_uuid;
         this.displayName = row.display_name;
-        this.keyHint = row.key_hint;
-        this.lastUsedAt = row.last_used_at || null;
+        this.keys = (row.keys || []).map((k) => new ControlPlaneKeyDTO(k, names));
         this.createdAt = row.created_at;
         applyAudit(this, audit);
     }
 }
 
-module.exports = { ControlPlaneKeyDTO };
+module.exports = { ControlPlaneKeyDTO, ControlPlaneKeyGroupDTO };

@@ -21,7 +21,7 @@
 /*
  * Control plane keys (docs/administer/control-plane-keys.md): a SharedKey call whose key
  * is not the instance key in config.toml is looked up among the keys organization
- * admins created. The key's row is the only thing that decides the organization: no
+ * admins created (any key of any group; during a rotation both keys of a group work). The key's row is the only thing that decides the organization: no
  * header or body can move the call to another one.
  *
  * The principal is a shared-key service identity like the instance key (same mode,
@@ -55,6 +55,7 @@ async function authenticate(req) {
 
     const auth = sharedKeyAuth.synthesiseSharedKeyPrincipal(CONTROL_PLANE_KEY_ROLE);
     auth.controlPlaneKeyId = key.uuid;
+    auth.controlPlaneKeyGroupId = key.group_uuid;
     auth.rawSub = `control-plane-key:${key.uuid}`;
     return { orgId: key.org_uuid, auth };
 }

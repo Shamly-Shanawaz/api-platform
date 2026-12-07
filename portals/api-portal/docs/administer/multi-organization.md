@@ -254,7 +254,7 @@ to. The instance key in `config.toml` belongs to the configured organization, `o
 calls with it always land there, and one whose `organization` header names any other organization is
 refused with `403`. To let a control plane publish into a provisioned organization, that
 organization's admin creates a [control plane key](control-plane-keys.md) for it on **Settings →
-Control Plane Keys**; calls with that key land in that organization and nowhere else. A provisioned
+Portal Access Keys**; calls with that key land in that organization and nowhere else. A provisioned
 organization can also get its catalog through the portal's REST API, with a token issued for it.
 
 ## Turning it off

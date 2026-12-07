@@ -19,9 +19,11 @@
 
 /*
  * Control plane keys: shared keys an organization's admin creates for the control
- * planes that publish into that organization. Only the SHA-256 hex of each key is
- * stored, so a database leak does not leak usable keys; a lost key is replaced by
- * creating a new one and deleting the old one.
+ * planes that publish into that organization. Keys live in groups: a group is the
+ * named credential given to one control plane, and holds one key, or two while it is
+ * being rotated (the admin adds a key, switches the control plane to it, then removes
+ * the old one). Only the SHA-256 hex of each key is stored, so a database leak does
+ * not leak usable keys.
  */
 
 const crypto = require('crypto');
@@ -29,11 +31,14 @@ const db = require('../db/driver');
 const { NotFoundError } = require('../utils/errors/customErrors');
 const { getPortalId } = require('../utils/orgContext');
 
-const TABLE = 'control_plane_keys';
+const GROUPS = 'control_plane_key_groups';
+const KEYS = 'control_plane_keys';
 
 // How often a key's last_used_at is refreshed. Every control-plane call is
 // authenticated, so writing on each one would turn reads into writes.
 const LAST_USED_REFRESH_MS = 5 * 60 * 1000;
+
+const KEY_COLUMNS = 'uuid, group_uuid, org_uuid, key_hint, last_used_at, created_by, created_at';
 
 /** SHA-256 of the raw key, lowercase hex: the only form of a key the portal keeps. */
 function hashKey(rawKey) {
@@ -54,59 +59,156 @@ function toIso(value) {
 
 function toKey(row) {
     if (!row) return row;
-    return {
-        ...row,
-        created_at: toIso(row.created_at),
-        last_used_at: toIso(row.last_used_at),
-    };
+    return { ...row, created_at: toIso(row.created_at), last_used_at: toIso(row.last_used_at) };
+}
+
+/** Keys of the given groups, newest first, as { groupUuid: [key, ...] }. */
+async function keysByGroup(groupIds) {
+    const byGroup = {};
+    if (groupIds.length === 0) return byGroup;
+    const marks = groupIds.map(() => '?').join(', ');
+    const rows = await db.query(
+        `SELECT ${KEY_COLUMNS} FROM ${KEYS}
+          WHERE portal_id = ? AND group_uuid IN (${marks}) ORDER BY created_at DESC, uuid DESC`,
+        [getPortalId(), ...groupIds]
+    );
+    for (const row of rows) (byGroup[row.group_uuid] = byGroup[row.group_uuid] || []).push(toKey(row));
+    return byGroup;
+}
+
+function toGroup(row, keys) {
+    return { ...row, created_at: toIso(row.created_at), keys: keys || [] };
+}
+
+async function insertKey(exec, orgId, groupId, rawKey, createdBy) {
+    const uuid = crypto.randomUUID();
+    await exec.execute(
+        `INSERT INTO ${KEYS} (uuid, group_uuid, org_uuid, portal_id, key_hash, key_hint, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        // created_at from here, with milliseconds: the database default has whole seconds on
+        // SQLite, and a rotation's new key must sort after the old one.
+        [uuid, groupId, orgId, getPortalId(), hashKey(rawKey), String(rawKey).slice(-4), createdBy, new Date()]
+    );
+    return uuid;
 }
 
 /**
- * Store a new key for an organization. The caller generates the raw key and shows it
+ * Create a group with its first key. The caller generates the raw key and shows it
  * once; only its hash and last four characters are written here.
  */
-const create = async (orgId, { displayName, rawKey }, createdBy) => {
-    const uuid = crypto.randomUUID();
-    const keyHash = hashKey(rawKey);
-    const keyHint = String(rawKey).slice(-4);
-    await db.execute(
-        `INSERT INTO ${TABLE} (uuid, org_uuid, portal_id, display_name, key_hash, key_hint, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [uuid, orgId, getPortalId(), displayName, keyHash, keyHint, createdBy]
-    );
-    return get(orgId, uuid);
+const createGroup = async (orgId, { displayName, rawKey }, createdBy) => {
+    const groupId = crypto.randomUUID();
+    let keyId;
+    await db.withTransaction(async (tx) => {
+        await tx.execute(
+            `INSERT INTO ${GROUPS} (uuid, org_uuid, portal_id, display_name, created_by) VALUES (?, ?, ?, ?, ?)`,
+            [groupId, orgId, getPortalId(), displayName, createdBy]
+        );
+        keyId = await insertKey(tx, orgId, groupId, rawKey, createdBy);
+    });
+    return { group: await getGroup(orgId, groupId), keyId };
 };
 
-/** Every key of an organization, oldest first. */
-const list = async (orgId) => {
+/** Every group of an organization with its keys, newest first. */
+const listGroups = async (orgId) => {
     const rows = await db.query(
-        `SELECT uuid, org_uuid, display_name, key_hint, last_used_at, created_by, created_at
-           FROM ${TABLE} WHERE org_uuid = ? AND portal_id = ? ORDER BY created_at, uuid`,
+        `SELECT uuid, org_uuid, display_name, created_by, created_at
+           FROM ${GROUPS} WHERE org_uuid = ? AND portal_id = ? ORDER BY created_at DESC, uuid DESC`,
         [orgId, getPortalId()]
     );
-    return rows.map(toKey);
+    const keys = await keysByGroup(rows.map((r) => r.uuid));
+    return rows.map((r) => toGroup(r, keys[r.uuid]));
 };
 
-/** One key of an organization; a key of another organization is not found. */
-const get = async (orgId, keyId) => {
+/** Number of groups an organization has. */
+const countGroups = async (orgId) => {
     const row = await db.queryOne(
-        `SELECT uuid, org_uuid, display_name, key_hint, last_used_at, created_by, created_at
-           FROM ${TABLE} WHERE uuid = ? AND org_uuid = ? AND portal_id = ?`,
-        [keyId, orgId, getPortalId()]
+        `SELECT COUNT(*) AS n FROM ${GROUPS} WHERE org_uuid = ? AND portal_id = ?`,
+        [orgId, getPortalId()]
     );
-    if (!row) throw new NotFoundError('Control plane key not found');
-    return toKey(row);
+    return Number(row ? row.n : 0);
 };
 
-/** Delete (revoke) a key of an organization. */
-const deleteKey = async (orgId, keyId) => {
-    const { rowCount } = await db.execute(
-        `DELETE FROM ${TABLE} WHERE uuid = ? AND org_uuid = ? AND portal_id = ?`,
-        [keyId, orgId, getPortalId()]
+/** One group of an organization with its keys; a group of another organization is not found. */
+const getGroup = async (orgId, groupId) => {
+    const row = await db.queryOne(
+        `SELECT uuid, org_uuid, display_name, created_by, created_at
+           FROM ${GROUPS} WHERE uuid = ? AND org_uuid = ? AND portal_id = ?`,
+        [groupId, orgId, getPortalId()]
     );
-    if (rowCount < 1) throw new NotFoundError('Control plane key not found');
+    if (!row) throw new NotFoundError('Control plane key group not found');
+    const keys = await keysByGroup([groupId]);
+    return toGroup(row, keys[groupId]);
+};
+
+/** Delete a group and, with it, every key in it. */
+const deleteGroup = async (orgId, groupId) => {
+    let rowCount = 0;
+    await db.withTransaction(async (tx) => {
+        await tx.execute(
+            `DELETE FROM ${KEYS} WHERE group_uuid = ? AND org_uuid = ? AND portal_id = ?`,
+            [groupId, orgId, getPortalId()]
+        );
+        ({ rowCount } = await tx.execute(
+            `DELETE FROM ${GROUPS} WHERE uuid = ? AND org_uuid = ? AND portal_id = ?`,
+            [groupId, orgId, getPortalId()]
+        ));
+    });
+    if (rowCount < 1) throw new NotFoundError('Control plane key group not found');
     return rowCount;
 };
+
+/**
+ * Lock a group's row for the rest of the transaction (a no-op update takes a row lock on
+ * Postgres and SQL Server, and the write lock on SQLite), so two rotations or removals of
+ * the same group run one after the other and each counts the keys the other left.
+ * Returns false when the group is not in this organization.
+ */
+async function lockGroup(tx, orgId, groupId) {
+    const { rowCount } = await tx.execute(
+        `UPDATE ${GROUPS} SET display_name = display_name WHERE uuid = ? AND org_uuid = ? AND portal_id = ?`,
+        [groupId, orgId, getPortalId()]
+    );
+    return rowCount > 0;
+}
+
+async function countKeys(tx, groupId) {
+    const row = await tx.queryOne(
+        `SELECT COUNT(*) AS n FROM ${KEYS} WHERE group_uuid = ? AND portal_id = ?`,
+        [groupId, getPortalId()]
+    );
+    return Number(row ? row.n : 0);
+}
+
+/**
+ * Add a key to a group (a rotation) unless it already has `maxKeys`. Returns the new
+ * key's id, or null when the group is full. Throws NotFoundError for an unknown group.
+ */
+const addKey = async (orgId, groupId, rawKey, createdBy, maxKeys) => db.withTransaction(async (tx) => {
+    if (!(await lockGroup(tx, orgId, groupId))) throw new NotFoundError('Control plane key group not found');
+    if (await countKeys(tx, groupId) >= maxKeys) return null;
+    return insertKey(tx, orgId, groupId, rawKey, createdBy);
+});
+
+/**
+ * Remove (revoke) one key of a group, unless it is the group's last key. Returns true
+ * when removed, false when it was the last one. Throws NotFoundError for an unknown
+ * group or key.
+ */
+const deleteKey = async (orgId, groupId, keyId) => db.withTransaction(async (tx) => {
+    if (!(await lockGroup(tx, orgId, groupId))) throw new NotFoundError('Control plane key group not found');
+    const key = await tx.queryOne(
+        `SELECT uuid FROM ${KEYS} WHERE uuid = ? AND group_uuid = ? AND org_uuid = ? AND portal_id = ?`,
+        [keyId, groupId, orgId, getPortalId()]
+    );
+    if (!key) throw new NotFoundError('Control plane key not found');
+    if (await countKeys(tx, groupId) <= 1) return false;
+    await tx.execute(
+        `DELETE FROM ${KEYS} WHERE uuid = ? AND group_uuid = ? AND org_uuid = ? AND portal_id = ?`,
+        [keyId, groupId, orgId, getPortalId()]
+    );
+    return true;
+});
 
 /**
  * The key a raw value belongs to, in this portal, or null. Looked up by hash, so the
@@ -115,11 +217,20 @@ const deleteKey = async (orgId, keyId) => {
 const findByRawKey = async (rawKey) => {
     if (!rawKey) return null;
     const row = await db.queryOne(
-        `SELECT uuid, org_uuid, display_name, key_hint, last_used_at, created_by, created_at
-           FROM ${TABLE} WHERE key_hash = ? AND portal_id = ?`,
+        `SELECT ${KEY_COLUMNS} FROM ${KEYS} WHERE key_hash = ? AND portal_id = ?`,
         [hashKey(rawKey), getPortalId()]
     );
     return row ? toKey(row) : null;
+};
+
+/** One key by id, in an organization (used by tests and the settings page). */
+const getKey = async (orgId, keyId) => {
+    const row = await db.queryOne(
+        `SELECT ${KEY_COLUMNS} FROM ${KEYS} WHERE uuid = ? AND org_uuid = ? AND portal_id = ?`,
+        [keyId, orgId, getPortalId()]
+    );
+    if (!row) throw new NotFoundError('Control plane key not found');
+    return toKey(row);
 };
 
 /**
@@ -130,7 +241,7 @@ const touchLastUsed = async (key, now = Date.now()) => {
     const last = key.last_used_at ? Date.parse(key.last_used_at) : NaN;
     if (!Number.isNaN(last) && now - last < LAST_USED_REFRESH_MS) return false;
     await db.execute(
-        `UPDATE ${TABLE} SET last_used_at = ? WHERE uuid = ? AND portal_id = ?`,
+        `UPDATE ${KEYS} SET last_used_at = ? WHERE uuid = ? AND portal_id = ?`,
         [new Date(now), key.uuid, getPortalId()]
     );
     return true;
@@ -138,10 +249,14 @@ const touchLastUsed = async (key, now = Date.now()) => {
 
 module.exports = {
     hashKey,
-    create,
-    list,
-    get,
-    delete: deleteKey,
+    createGroup,
+    listGroups,
+    countGroups,
+    getGroup,
+    deleteGroup,
+    addKey,
+    deleteKey,
+    getKey,
     findByRawKey,
     touchLastUsed,
     LAST_USED_REFRESH_MS,

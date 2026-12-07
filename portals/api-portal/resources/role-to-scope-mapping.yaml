@@ -173,8 +173,9 @@ roles:
       - dp:subscription_plan:manage
       - dp:webhook_subscriber:manage
       - dp:meter:manage
+      - dp:control_plane:read
 
-  # Service identity of a control plane key (Settings → Control Plane Keys): an AI
+  # Service identity of a control plane key (Settings → Portal Access Keys): an AI
   # Control Plane publishing into one organization. What the instance key's
   # platform-api-system role grants, plus agents, which the AI Control Plane publishes
   # and Platform API does not. A role of its own, so the instance key gains nothing.
@@ -189,3 +190,4 @@ roles:
       - dp:subscription_plan:manage
       - dp:webhook_subscriber:manage
       - dp:meter:manage
+      - dp:control_plane:read

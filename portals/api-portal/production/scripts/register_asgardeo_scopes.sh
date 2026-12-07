@@ -235,6 +235,7 @@ SCOPES=(
   "dp:control_plane_key:read"
   "dp:control_plane_key:delete"
   "dp:control_plane_key:manage"
+  "dp:control_plane:read"
 
   # webhook events
   "dp:event:read"

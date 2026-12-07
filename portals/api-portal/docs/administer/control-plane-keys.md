@@ -12,44 +12,70 @@ The portal accepts two kinds of shared key:
 
 | Key | Made by | Lands in | Use it for |
 |---|---|---|---|
-| **Control plane key** | An organization's admin, on **Settings → Control Plane Keys** | That organization | Any portal, and the only way to publish into an organization other than `organization.handle` on a multi-organization portal |
+| **Control plane key** (shown as *portal access key*) | An organization's admin, on **Settings → Portal Access Keys** | That organization | Any portal, and the only way to publish into an organization other than `organization.handle` on a multi-organization portal |
 | **Instance key** | The operator, as a hash in `config.toml` (`[api_portal.internal_auth] hash`) | `organization.handle` | A single-organization portal set up before control plane keys existed |
 
 A control plane key decides the organization by itself: the portal looks the key up and acts in the
 organization it belongs to. No header or body field can move the call to another organization, so a
 key holder can only ever publish into the organization whose admin gave out the key.
 
+The key is tied to a portal organization, not to a control plane: any control plane (or any of its
+organizations) that holds the key publishes into that portal organization. Give each control plane
+its own key anyway, so you can see which one called last and cut one off without touching the
+others.
+
 ## Give a control plane a key
 
 1. Sign in to the portal as an admin of the organization the control plane should publish into.
-2. Open **Settings → Control Plane Keys** and choose **Create key**.
+2. Open **Settings → Portal Access Keys** and choose **Create key**.
 3. Name the key after the control plane that will use it (for example, `AI Control Plane (production)`)
    and choose **Create key**.
 4. Copy the key. It is shown once: the portal keeps only its SHA-256 hash and can't show it again.
-5. In the control plane, add the portal with its URL and paste the key.
+5. In the control plane, add the portal with its URL and paste the key as its **portal access key**.
 
 Give each control plane its own key. Then you can see which one called last (**Last used**) and
 cut one off without touching the others.
 
-## Replace or revoke a key
+## Rotate a key
 
-Keys don't expire. To replace one, create a new key, enter it in the control plane, then delete the old
-key. To cut a control plane off, delete its key: calls with it are refused (`401`) from then on. What it
-already published stays in the portal.
+Keys don't expire. Each named key on the page is a *key group* that holds one key, or two while
+you rotate it. To replace a key without downtime:
 
-An organization can have up to 50 control plane keys.
+1. Choose **Rotate** on the key. A second key is created and shown once; the old key keeps working.
+2. In the control plane, edit the portal and enter the new key.
+3. When the new key shows a **Last used** time (and the old one stops changing), choose **Remove**
+   on the old key.
+
+A group holds at most two keys, and its last key can't be removed: delete the whole key instead.
+
+## Revoke a key
+
+To cut a control plane off, delete its key (the group and all its keys): calls with them are refused
+(`401`) from then on. What it already published stays in the portal.
+
+An organization can have up to 50 portal access keys (groups).
 
 ## What a control plane key can do
 
 The operations the `control-plane-system` role grants in `role-to-scope-mapping.yaml`: what the
 instance key can do (its `platform-api-system` role), plus agents. That is publishing APIs, MCP servers
-and agents and their content, subscription plans and meters, and registering its own webhook
-subscriber. Agents need `agents` in `[api_portal.artifacts] enabled_types`. A key can't create or
-delete control plane keys, or do anything else an admin does. The instance key does not get the agent
-scopes.
+and agents and their content, subscription plans and meters, and webhook subscribers. Agents need
+`agents` in `[api_portal.artifacts] enabled_types`. A key can't create, list or delete control plane
+keys (refused even when `auth.authorization.enabled` is false), or do anything else an admin does. The
+instance key does not get the agent scopes.
 
-Changes a control plane makes with its key are not sent back to it as `subscription_plan.*` or
-`meter.*` webhook events, the same as for the instance key.
+These rights cover the whole organization, not only what this key created: a key can change or
+remove listings and webhook subscribers that another control plane, or an admin, made in the same
+organization. Give a key only to a control plane you trust with the organization's listings, and
+use a separate portal organization to keep two control planes apart.
+
+A plan or meter change made with any SharedKey (the instance key or a control plane key) raises no
+`subscription_plan.*` or `meter.*` webhook event at all, for any subscriber, the same as for the
+instance key. Other control planes in the organization don't hear about it either.
+
+With `[api_portal.multi_organization]` off, only keys of this instance's own organization
+(`organization.handle`) are accepted; keys made in other organizations while it was on are refused
+(401) until it is turned back on.
 
 ## REST API
 
@@ -57,10 +83,22 @@ Admins (scope `dp:control_plane_key:manage`, granted to `dp_admin` / `ap_admin`)
 
 | Method and path | Does |
 |---|---|
-| `POST /control-plane-keys` with `{"displayName": "..."}` | Creates a key. The response has the raw key as `key`; this is the only time it is returned |
-| `GET /control-plane-keys` | Lists the organization's keys: name, last four characters (`keyHint`), created, last used. Never the key |
-| `DELETE /control-plane-keys/{controlPlaneKeyId}` | Deletes (revokes) a key |
+| `POST /control-plane-key-groups` with `{"displayName": "..."}` | Creates a group with its first key. The response has the raw key as `key` (and its id as `keyId`); this is the only time it is returned |
+| `GET /control-plane-key-groups` | Lists the organization's groups, each with its `keys`: last four characters (`keyHint`), created, last used. Never the key |
+| `GET /control-plane-key-groups/{controlPlaneKeyGroupId}` | One group with its keys |
+| `POST /control-plane-key-groups/{controlPlaneKeyGroupId}/keys` | Rotates: adds a second key, returned once as `key`. `409` if the group already has two |
+| `DELETE /control-plane-key-groups/{controlPlaneKeyGroupId}/keys/{controlPlaneKeyId}` | Removes (revokes) one key. `409` for the group's last key |
+| `DELETE /control-plane-key-groups/{controlPlaneKeyGroupId}` | Deletes the group and revokes all its keys |
 
-The keys are stored in the `control_plane_keys` table: the key's SHA-256 hex (`key_hash`), its last four
-characters (`key_hint`), the organization, who created it and when, and when it was last used (updated
-at most every five minutes).
+### Check the connection
+
+A control plane calls `GET /control-plane/connection` with its key (`Authorization: SharedKey <key>`)
+to check that its URL and key work. The portal answers `204` (no body) when the key is valid, and
+`401` when it isn't, as on every other operation. Both a control plane key and the instance key may
+call it (scope `dp:control_plane:read`, granted to `control-plane-system` and `platform-api-system`); a
+browser session or OAuth token gets `403`.
+
+Groups are stored in `control_plane_key_groups` (name, organization, who created it and when) and
+keys in `control_plane_keys`: the key's SHA-256 hex (`key_hash`), its last four characters
+(`key_hint`), its group and organization, who created it and when, and when it was last used
+(updated at most every five minutes).

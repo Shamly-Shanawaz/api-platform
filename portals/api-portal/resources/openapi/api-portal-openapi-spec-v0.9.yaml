@@ -3912,31 +3912,54 @@ paths:
         - OAuth2Security:
             - dp:oauth2_key:read
             - dp:oauth2_key:manage
-  /control-plane-keys:
+  /control-plane/connection:
+    get:
+      tags:
+        - Control Plane Keys
+      summary: Check a control plane's connection
+      description: >-
+        Lets a control plane (an AI Control Plane or a Platform API) check that its URL and key work.
+        Answers 204, with no body, when the caller's `Authorization: SharedKey <key>` is valid here:
+        a control plane key (Settings → Portal Access Keys) or the instance key from `config.toml`.
+        An unknown key gets 401, as on every operation; a caller that is not a control plane (a browser
+        session or an OAuth token) gets 403.
+      operationId: checkControlPlaneConnection
+      responses:
+        "204":
+          description: The key is valid in this portal.
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+      security:
+        - OAuth2Security:
+            - dp:control_plane:read
+  /control-plane-key-groups:
     post:
       tags:
         - Control Plane Keys
       summary: Create a control plane key
       description: >-
-        Creates a shared key for a control plane (an AI Control Plane or a Platform API) that publishes
-        into this organization. The control plane sends it as `Authorization: SharedKey <key>`, and every
-        such call acts in this organization: the key decides it, not a header or the body. The raw key is
-        in this response only; the portal keeps just its SHA-256 hash, so a lost key is replaced by
-        creating a new one and deleting the old one. A control plane key can only use the operations the
-        `platform-api-system` role grants (publishing APIs and MCP servers, their content, subscription
-        plans, meters and its own webhook subscriber); it cannot manage control plane keys.
-      operationId: createControlPlaneKey
+        Creates a control plane key group with its first key, for a control plane (an AI Control Plane
+        or a Platform API) that publishes into this organization. The control plane sends the key as
+        `Authorization: SharedKey <key>`, and every such call acts in this organization: the key decides
+        it, not a header or the body. The raw key is in this response only; the portal keeps just its
+        SHA-256 hash. To rotate, add a second key to the group, switch the control plane to it, then
+        remove the old one. A control plane key can only use the operations the `control-plane-system`
+        role grants (publishing APIs, MCP servers and agents, their content, subscription plans, meters
+        and webhook subscribers, across the whole organization); it cannot manage control plane keys.
+      operationId: createControlPlaneKeyGroup
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ControlPlaneKeyRequest"
+              $ref: "#/components/schemas/ControlPlaneKeyGroupRequest"
             example:
               displayName: AI Control Plane (production)
       responses:
         "201":
-          description: The key was created. `key` is the raw key, returned only here.
+          description: The group and its first key were created. `key` is the raw key, returned only here.
           content:
             application/json:
               schema:
@@ -3945,6 +3968,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "409":
           $ref: "#/components/responses/Conflict"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalServerError"
       security:
@@ -3955,14 +3980,14 @@ paths:
       tags:
         - Control Plane Keys
       summary: List control plane keys
-      description: Returns the organization's control plane keys. Raw keys are never included.
-      operationId: getControlPlaneKeys
+      description: Returns the organization's control plane key groups with their keys. Raw keys are never included.
+      operationId: getControlPlaneKeyGroups
       parameters:
         - $ref: "#/components/parameters/limit"
         - $ref: "#/components/parameters/offset"
       responses:
         "200":
-          description: The organization's control plane keys.
+          description: The organization's control plane key groups.
           content:
             application/json:
               schema:
@@ -3971,34 +3996,121 @@ paths:
                   list:
                     type: array
                     items:
-                      $ref: "#/components/schemas/ControlPlaneKeyResponse"
+                      $ref: "#/components/schemas/ControlPlaneKeyGroupResponse"
                   count:
                     type: integer
                     description: Number of items returned in this page.
                     example: 1
                   pagination:
                     $ref: "#/components/schemas/Pagination"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalServerError"
       security:
         - OAuth2Security:
             - dp:control_plane_key:read
             - dp:control_plane_key:manage
-  /control-plane-keys/{controlPlaneKeyId}:
+  /control-plane-key-groups/{controlPlaneKeyGroupId}:
     parameters:
+      - $ref: "#/components/parameters/controlPlaneKeyGroupId"
+    get:
+      tags:
+        - Control Plane Keys
+      summary: Get a control plane key group
+      description: Returns one control plane key group with its keys. Raw keys are never included.
+      operationId: getControlPlaneKeyGroup
+      responses:
+        "200":
+          description: The group.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ControlPlaneKeyGroupResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+      security:
+        - OAuth2Security:
+            - dp:control_plane_key:read
+            - dp:control_plane_key:manage
+    delete:
+      tags:
+        - Control Plane Keys
+      summary: Delete a control plane key group
+      description: >-
+        Deletes a control plane key group and every key in it. Calls made with those keys are refused
+        from then on. What the control plane already published stays.
+      operationId: deleteControlPlaneKeyGroup
+      responses:
+        "204":
+          description: The group and its keys were deleted.
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+      security:
+        - OAuth2Security:
+            - dp:control_plane_key:delete
+            - dp:control_plane_key:manage
+  /control-plane-key-groups/{controlPlaneKeyGroupId}/keys:
+    parameters:
+      - $ref: "#/components/parameters/controlPlaneKeyGroupId"
+    post:
+      tags:
+        - Control Plane Keys
+      summary: Add a key to a group (rotate)
+      description: >-
+        Adds a new key to a control plane key group, so the control plane can switch to it without
+        downtime: both keys work until one is removed. A group holds at most two keys. The raw key is in
+        this response only.
+      operationId: addControlPlaneKey
+      responses:
+        "201":
+          description: The key was added. `key` is the raw key, returned only here.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ControlPlaneKeyCreatedResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+      security:
+        - OAuth2Security:
+            - dp:control_plane_key:create
+            - dp:control_plane_key:manage
+  /control-plane-key-groups/{controlPlaneKeyGroupId}/keys/{controlPlaneKeyId}:
+    parameters:
+      - $ref: "#/components/parameters/controlPlaneKeyGroupId"
       - $ref: "#/components/parameters/controlPlaneKeyId"
     delete:
       tags:
         - Control Plane Keys
-      summary: Delete a control plane key
+      summary: Remove a key from a group
       description: >-
-        Deletes (revokes) a control plane key. Calls made with it are refused from then on.
+        Removes (revokes) one key of a control plane key group, typically the old key after a rotation.
+        Calls made with it are refused from then on. The group's last key can't be removed (409): delete
+        the group instead.
       operationId: deleteControlPlaneKey
       responses:
         "204":
-          description: The key was deleted.
+          description: The key was removed.
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalServerError"
       security:
@@ -4362,6 +4474,7 @@ components:
             dp:control_plane_key:create: Create control plane keys.
             dp:control_plane_key:delete: Delete control plane keys.
             dp:control_plane_key:manage: Manage control plane keys (including creating and deleting).
+            dp:control_plane:read: Check the calling control plane's connection.
             dp:billing_configuration:read: Read the billing configuration.
             dp:billing_configuration:create: Set up the billing configuration.
             dp:billing_configuration:delete: Remove the billing configuration.
@@ -4482,6 +4595,14 @@ components:
         type: string
         example: Asgardeo
       description: The key manager's handle (its `id` in request/response payloads), not the internal database uuid.
+    controlPlaneKeyGroupId:
+      name: controlPlaneKeyGroupId
+      in: path
+      required: true
+      schema:
+        type: string
+        example: 5d2e8a10-7c4b-4f3e-a1b2-9c8d7e6f5a43
+      description: The control plane key group's `id`.
     controlPlaneKeyId:
       name: controlPlaneKeyId
       in: path
@@ -4489,7 +4610,7 @@ components:
       schema:
         type: string
         example: 0b7a5c1e-3f2d-4c8b-9a61-2d4e8f1a7c33
-      description: The control plane key's `id`.
+      description: The `id` of one key in the group (from the group's `keys`).
     subscriberId:
       name: subscriberId
       in: path
@@ -8682,7 +8803,7 @@ components:
           type: string
           format: date-time
           readOnly: true
-    ControlPlaneKeyRequest:
+    ControlPlaneKeyGroupRequest:
       type: object
       required:
         - displayName
@@ -8695,17 +8816,11 @@ components:
           example: AI Control Plane (production)
     ControlPlaneKeyResponse:
       type: object
-      description: A control plane key. The raw key is never included.
+      description: One key of a control plane key group. The raw key is never included.
       properties:
         id:
           type: string
           example: 0b7a5c1e-3f2d-4c8b-9a61-2d4e8f1a7c33
-        orgId:
-          type: string
-          example: org-12345
-        displayName:
-          type: string
-          example: AI Control Plane (production)
         keyHint:
           type: string
           description: The key's last four characters, to tell keys apart.
@@ -8717,21 +8832,51 @@ components:
           description: When a control plane last called the portal with the key (refreshed at most every five minutes); null if never.
         createdBy:
           type: string
-          description: Who created the key, or `deleted_user` if that user no longer exists.
+          description: Display name of the user who created this key (the group, or a rotation).
+        createdAt:
+          type: string
+          format: date-time
+    ControlPlaneKeyGroupResponse:
+      type: object
+      description: >-
+        A control plane key group: the named credential given to one control plane, with its keys (one,
+        or two during a rotation, newest first).
+      properties:
+        id:
+          type: string
+          example: 5d2e8a10-7c4b-4f3e-a1b2-9c8d7e6f5a43
+        orgId:
+          type: string
+          example: org-12345
+        displayName:
+          type: string
+          example: AI Control Plane (production)
+        keys:
+          type: array
+          items:
+            $ref: "#/components/schemas/ControlPlaneKeyResponse"
+        createdBy:
+          type: string
+          description: Who created the group, or `deleted_user` if that user no longer exists.
         createdAt:
           type: string
           format: date-time
     ControlPlaneKeyCreatedResponse:
       allOf:
-        - $ref: "#/components/schemas/ControlPlaneKeyResponse"
+        - $ref: "#/components/schemas/ControlPlaneKeyGroupResponse"
         - type: object
           required:
             - key
+            - keyId
           properties:
             key:
               type: string
-              description: The raw key (64 hexadecimal characters). Shown once; the portal cannot show it again.
+              description: The new raw key (64 hexadecimal characters). Shown once; the portal cannot show it again.
               example: ae99168811f41b62a3c6c64f08523f40ab7094155f06c2854839be483bca9f3a
+            keyId:
+              type: string
+              description: The `id` of the new key in `keys`.
+              example: 0b7a5c1e-3f2d-4c8b-9a61-2d4e8f1a7c33
     WebhookSubscriberResponseSchema:
       type: object
       description: Webhook subscriber configuration. The secret is never included.

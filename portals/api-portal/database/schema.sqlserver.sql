@@ -898,26 +898,41 @@ CREATE UNIQUE INDEX uq_webhook_subscriber_org_handle ON dbo.webhook_subscribers(
 -- Control plane keys: shared keys an organization's admin creates for the control planes that
 -- publish into it (an AI Control Plane, a Platform API). A control plane sends the raw key as
 -- `Authorization: SharedKey <key>`; the key's row decides the organization the call acts in.
--- Only the SHA-256 hex of the key is kept (key_hash); key_hint is its last 4 characters, for display.
--- Deleting a row revokes the key.
-IF OBJECT_ID(N'dbo.control_plane_keys', N'U') IS NULL
-CREATE TABLE dbo.control_plane_keys (
+-- Keys live in groups: a group is the named credential an admin gives to one control plane, and
+-- holds one key, or two while the key is being rotated (both work until the admin removes one).
+-- Only the SHA-256 hex of a key is kept (key_hash); key_hint is its last 4 characters, for display.
+-- Deleting a key revokes it; deleting a group revokes all its keys.
+IF OBJECT_ID(N'dbo.control_plane_key_groups', N'U') IS NULL
+CREATE TABLE dbo.control_plane_key_groups (
     uuid VARCHAR(40) NOT NULL,
     org_uuid VARCHAR(40) NOT NULL,
     portal_id VARCHAR(255) NOT NULL DEFAULT 'portal_id',
     display_name NVARCHAR(255) NOT NULL,
+    created_by VARCHAR(255) NOT NULL,
+    created_at DATETIME2(7) DEFAULT SYSUTCDATETIME(),
+    PRIMARY KEY (portal_id, uuid),
+    FOREIGN KEY (portal_id, org_uuid) REFERENCES organizations(portal_id, uuid) ON DELETE NO ACTION
+);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'idx_control_plane_key_group_org' AND object_id = OBJECT_ID(N'dbo.control_plane_key_groups'))
+CREATE INDEX idx_control_plane_key_group_org ON dbo.control_plane_key_groups(portal_id, org_uuid);
+IF OBJECT_ID(N'dbo.control_plane_keys', N'U') IS NULL
+CREATE TABLE dbo.control_plane_keys (
+    uuid VARCHAR(40) NOT NULL,
+    group_uuid VARCHAR(40) NOT NULL,
+    org_uuid VARCHAR(40) NOT NULL,
+    portal_id VARCHAR(255) NOT NULL DEFAULT 'portal_id',
     key_hash VARCHAR(64) NOT NULL,
     key_hint VARCHAR(8) NOT NULL,
     last_used_at DATETIME2(7),
     created_by VARCHAR(255) NOT NULL,
     created_at DATETIME2(7) DEFAULT SYSUTCDATETIME(),
     PRIMARY KEY (portal_id, uuid),
-    FOREIGN KEY (portal_id, org_uuid) REFERENCES organizations(portal_id, uuid) ON DELETE NO ACTION
+    FOREIGN KEY (portal_id, group_uuid) REFERENCES control_plane_key_groups(portal_id, uuid) ON DELETE CASCADE
 );
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'uq_control_plane_key_hash' AND object_id = OBJECT_ID(N'dbo.control_plane_keys'))
 CREATE UNIQUE INDEX uq_control_plane_key_hash ON dbo.control_plane_keys(portal_id, key_hash);
-IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'idx_control_plane_key_org' AND object_id = OBJECT_ID(N'dbo.control_plane_keys'))
-CREATE INDEX idx_control_plane_key_org ON dbo.control_plane_keys(portal_id, org_uuid);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'idx_control_plane_key_group' AND object_id = OBJECT_ID(N'dbo.control_plane_keys'))
+CREATE INDEX idx_control_plane_key_group ON dbo.control_plane_keys(portal_id, group_uuid);
 
 -- Meters (monetization): what a paid plan charges for.
 --   - type REQUEST_COUNT counts requests; type TOKENS adds up a number from each request's event,

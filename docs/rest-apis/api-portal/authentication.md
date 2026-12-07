@@ -143,3 +143,4 @@ request them at login.
 |`dp:control_plane_key:create`|Create control plane keys.|
 |`dp:control_plane_key:delete`|Delete control plane keys.|
 |`dp:control_plane_key:manage`|Manage control plane keys (including creating and deleting).|
+|`dp:control_plane:read`|Check the calling control plane's connection. Granted to the instance key and to control plane keys.|

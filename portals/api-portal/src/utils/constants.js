@@ -438,6 +438,7 @@ module.exports = {
         CONTROL_PLANE_KEY_DELETE_ERROR: "Error while deleting control plane key",
         CONTROL_PLANE_KEY_RETRIEVE_ERROR: "Error while retrieving control plane keys",
         CONTROL_PLANE_KEY_NOT_FOUND: "Control plane key not found",
+        CONTROL_PLANE_KEY_GROUP_NOT_FOUND: "Control plane key group not found",
         ERR_SUB_EXIST: "ERR_SUB_EXIST",
         ERR_KEY_EXIST: "ERR_KEY_EXIST",
         ERR_BILLING_CATALOG: "ERR_BILLING_CATALOG",

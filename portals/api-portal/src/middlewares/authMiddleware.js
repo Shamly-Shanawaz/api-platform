@@ -410,6 +410,27 @@ async function authResolver(req, res, next) {
                     err.status = 401;
                     return next(err);
                 }
+                // With multi-organization off only this instance's own organization is
+                // reachable (docs/administer/multi-organization.md, "Turning it off"): a key
+                // another organization's admin made earlier must not keep writing into it.
+                let reachable;
+                try {
+                    reachable = orgContext.isMultiOrganizationEnabled()
+                        || await orgContext.isPinnedOrg(cpKey.orgId);
+                } catch (e) {
+                    logger.error('Control plane key organization check failed', { error: e.message });
+                    const err = new Error('Internal Server Error');
+                    err.status = 500;
+                    return next(err);
+                }
+                if (!reachable) {
+                    logger.warn('Refused a control plane key of another organization: multi-organization is off', {
+                        keyId: cpKey.auth.controlPlaneKeyId, orgId: cpKey.orgId,
+                    });
+                    const err = new Error('Authentication required');
+                    err.status = 401;
+                    return next(err);
+                }
                 req.orgId = cpKey.orgId;
                 req.auth = cpKey.auth;
                 return next();

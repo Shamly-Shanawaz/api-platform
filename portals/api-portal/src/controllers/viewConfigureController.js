@@ -35,7 +35,7 @@ const { pricingSummary } = require('../utils/pricingLabels');
 const { CURRENCIES } = require('../utils/currencies');
 const PlanPricingDTO = require('../dto/planPricingDto');
 const { WebhookSubscriberDTO } = require('../dto/webhookSubscriberDto');
-const { ControlPlaneKeyDTO } = require('../dto/controlPlaneKeyDto');
+const controlPlaneKeyService = require('../services/controlPlaneKeyService');
 const kmDao = require('../dao/keyManagerDao');
 const kmRegistry = require('../services/keyManagerRegistry');
 const kmConfigDao = require('../dao/keyManagerConfigurationDao');
@@ -286,10 +286,17 @@ const loadSettingsPage = async (req, res) => {
         // shows up without editing the template.
         templateContent.webhookEventGroups = groupWebhookEventTypes(VALID_EVENT_TYPES);
 
-        // Control plane keys: shown by name, last four characters and last use; never the key.
+        // Control plane key groups with their keys: shown by name, last four characters and
+        // last use; never the key.
         let controlPlaneKeys = [];
         try {
-            controlPlaneKeys = (await controlPlaneKeyDao.list(orgId)).map((r) => new ControlPlaneKeyDTO(r));
+            controlPlaneKeys = (await controlPlaneKeyService.toDtos(await controlPlaneKeyDao.listGroups(orgId)))
+                .map((dto) => {
+                    // The group's last use: the latest of its keys'.
+                    dto.lastUsedAt = dto.keys.map((k) => k.lastUsedAt).filter(Boolean)
+                        .sort((a, b) => new Date(b) - new Date(a))[0] || null;
+                    return dto;
+                });
         } catch (err) {
             logger.warn('Failed to load control plane keys for settings page', { error: err.message });
         }
